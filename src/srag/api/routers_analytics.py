@@ -6,9 +6,10 @@ the app.
 """
 
 # FastAPI resolve as anotações em runtime: estes imports não podem ir para TYPE_CHECKING.
-# ruff: noqa: TC001, TC002
+# ruff: noqa: TC001
 
-from typing import Annotated, cast
+import time
+from typing import Annotated, Any, cast
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
@@ -24,6 +25,7 @@ from srag.api.types import (
     DiagnosticMethodsResponse,
     EndemicChannelResponse,
     FatalProfileResponse,
+    ForecastResponse,
     HospitalStayResponse,
     IcuAccessResponse,
     ImagingSeverityResponse,
@@ -48,9 +50,11 @@ from srag.data.analytics import (
     ICU_GRANULARITIES,
     SIGNATURE_PROFILES,
     apply_global_filters,
+    build_forecast,
     compute_animal_contact,
     compute_antiviral_delay_by_age,
     compute_antiviral_windows,
+    compute_comorbidities_odds_ratio,
     compute_covid_dose_stage,
     compute_diagnostic_lethality,
     compute_diagnostic_methods,
@@ -66,7 +70,6 @@ from srag.data.analytics import (
     compute_notification_delay,
     compute_notifying_units,
     compute_occupation_profile,
-    compute_comorbidities_odds_ratio,
     compute_risk_factor_load,
     compute_sample_positivity,
     compute_severity_by_age,
@@ -110,6 +113,45 @@ def endemic_channel(filters: CommonFiltersDep) -> EndemicChannelResponse:
     reference_year = max(filters.years) if filters.years else None
     result = compute_endemic_channel(df, reference_year)
     return cast("EndemicChannelResponse", sanitize_data(result))
+
+
+_FORECAST_TTL_SECONDS = 1800
+_FORECAST_CACHE: dict[tuple[object, ...], tuple[float, dict[str, Any]]] = {}
+
+
+@router.get("/forecast")
+def forecast(filters: CommonFiltersDep) -> ForecastResponse:
+    """Previsão de casos das próximas 4 semanas, com validação walk-forward dos modelos.
+
+    A validação treina vários modelos e leva alguns segundos: o resultado fica em cache por
+    30 minutos para cada combinação de filtros. O filtro de ano não recorta a série, porque
+    o modelo precisa de todo o histórico.
+    """
+    df = apply_global_filters(
+        get_df(), filters.bairros, filters.base, filters.gravidade, filters.sintomas
+    )
+    df = apply_surveillance_filters(df, None, filters.agents, filters.classi)
+    last = pd.to_datetime(df["DT_SIN_PRI"], errors="coerce").max() if not df.empty else None
+    key = (
+        tuple(filters.bairros or ()),
+        filters.base,
+        filters.gravidade,
+        tuple(filters.sintomas or ()),
+        tuple(filters.agents or ()),
+        tuple(filters.classi or ()),
+        len(df),
+        str(last),
+    )
+    now = time.monotonic()
+    hit = _FORECAST_CACHE.get(key)
+    if hit and now - hit[0] < _FORECAST_TTL_SECONDS:
+        return cast("ForecastResponse", hit[1])
+    result = cast(
+        "dict[str, Any]", sanitize_data(build_forecast(df, refit_every=8, n_estimators=100))
+    )
+    _FORECAST_CACHE.clear()  # uma entrada basta: a combinação de filtros muda pouco
+    _FORECAST_CACHE[key] = (now, result)
+    return cast("ForecastResponse", result)
 
 
 @router.get("/fatal_profile")
@@ -309,6 +351,7 @@ def vaccine_journey(filters: CommonFiltersDep) -> VaccineJourneyResponse:
     """Jornada hospitalar por etapa da vacinação contra COVID-19."""
     result = compute_vaccine_journey(_filtered_df(filters))
     return cast("VaccineJourneyResponse", sanitize_data(result))
+
 
 @router.get("/comorbidity-lethality")
 def comorbidity_lethality(filters: CommonFiltersDep) -> list[OddsRatioRow]:

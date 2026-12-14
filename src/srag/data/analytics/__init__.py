@@ -5,6 +5,7 @@ from srag.data.analytics.advanced import (
     SIGNATURE_PROFILES,
     compute_antiviral_delay_by_age,
     compute_antiviral_windows,
+    compute_comorbidities_odds_ratio,
     compute_diagnostic_lethality,
     compute_diagnostic_methods,
     compute_icu_access,
@@ -13,7 +14,6 @@ from srag.data.analytics.advanced import (
     compute_lethality_age_agent,
     compute_nosocomial_risk,
     compute_notification_delay,
-    compute_comorbidities_odds_ratio,
     compute_sample_positivity,
     compute_severity_by_age,
     compute_symptoms_by_agent,
@@ -52,6 +52,7 @@ from srag.data.analytics.filters import (
     apply_global_filters,
     outcome_death_mask,
 )
+from srag.data.analytics.forecast import build_forecast
 from srag.data.analytics.surveillance import (
     classificar_status_gripe,
     compute_rt_pcr_summary,
@@ -85,6 +86,7 @@ __all__ = [
     "SIGNATURE_PROFILES",
     "age_years",
     "apply_global_filters",
+    "build_forecast",
     "categorize_age",
     "classificar_status_gripe",
     "compute_age_pareto",
@@ -92,6 +94,7 @@ __all__ = [
     "compute_antiviral_delay_by_age",
     "compute_antiviral_windows",
     "compute_citizen_pyramid",
+    "compute_comorbidities_odds_ratio",
     "compute_comorbidities_pareto",
     "compute_covid_dose_stage",
     "compute_covid_vaccination_profile",
@@ -111,7 +114,6 @@ __all__ = [
     "compute_notification_delay",
     "compute_notifying_units",
     "compute_occupation_profile",
-    "compute_comorbidities_odds_ratio",
     "compute_population_pyramid",
     "compute_race_profile",
     "compute_risk_factor_load",

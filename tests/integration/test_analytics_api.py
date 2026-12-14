@@ -297,3 +297,43 @@ class TestAntiviralDelayByAgeEndpoint:
     def test_empty_data(self, empty_srag_df) -> None:
         resp = client.get("/analytics/antiviral_delay_by_age")
         assert resp.json()["bands"] == []
+
+
+class TestForecastEndpoint:
+    def test_without_enough_history(self, mock_srag_df) -> None:
+        resp = client.get("/analytics/forecast")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["enough_history"] is False
+        assert body["models"] == []
+        assert body["forecast"]["weeks"] == []
+
+    def test_empty_data(self, empty_srag_df) -> None:
+        resp = client.get("/analytics/forecast")
+        assert resp.status_code == 200
+        assert resp.json()["enough_history"] is False
+
+    def test_forecast_with_long_history(self) -> None:
+        from datetime import date, timedelta
+
+        import pandas as pd
+
+        from srag.api.routers_analytics import _FORECAST_CACHE
+        from tests.integration.conftest import _clear, _inject, make_srag_row
+
+        _FORECAST_CACHE.clear()
+        start = date(2022, 1, 2)
+        rows = [
+            make_srag_row(i % 15, DT_SIN_PRI=start + timedelta(weeks=week, days=1))
+            for i, week in enumerate(w for w in range(170) for _ in range(3 + w % 5))
+        ]
+        _inject(pd.DataFrame(rows))
+        try:
+            body = client.get("/analytics/forecast").json()
+        finally:
+            _clear()
+            _FORECAST_CACHE.clear()
+        assert body["enough_history"] is True
+        assert [m["model"] for m in body["models"]]
+        assert [w["horizon"] for w in body["forecast"]["weeks"]] == [1, 2, 3, 4]
+        assert len(body["history"]) == 52
