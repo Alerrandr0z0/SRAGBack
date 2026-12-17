@@ -20,6 +20,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "rapidfuzz>=3.0",
     "shapely>=2.0",
+    "scikit-learn>=1.7",
 ]
 
 [tool.ruff]

@@ -1,6 +1,7 @@
 """Type definitions for API responses."""
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
+
 
 class ClinicalFlowNode(TypedDict):
     """Sankey node."""
@@ -15,6 +16,7 @@ class ClinicalFlowLink(TypedDict):
     target: str
     value: int
     pct: float
+
 
 class ClinicalFlowResponse(TypedDict):
     """Patient journey: origin -> ICU/ward -> ventilatory support -> outcome."""
@@ -43,6 +45,7 @@ class SymptomsSignatureResponse(TypedDict):
     labels: list[str]
     bands: list[str]
     matrices: dict[str, list[list[list[float]]]]
+
 
 class SummaryResponse(TypedDict):
     """Summary metrics response."""
@@ -710,3 +713,65 @@ class AntiviralDelayByAgeResponse(TypedDict):
     timely_days: int
     overall: AntiviralAgeBand | None
     bands: list[AntiviralAgeBand]
+
+
+class ForecastHorizonScore(TypedDict):
+    """Error of one model at one horizon (weeks ahead)."""
+
+    horizon: int
+    mae: float
+    wape: float
+    skill: float
+
+
+class ForecastModelScore(TypedDict):
+    """Out-of-sample (walk-forward) error of one model, averaged over horizons."""
+
+    model: str
+    label: str
+    mae: float
+    rmse: float
+    wape: float
+    skill: float
+    coverage: float | None
+    by_horizon: list[ForecastHorizonScore]
+
+
+class ForecastWeek(TypedDict):
+    """Forecast for one future epidemiological week."""
+
+    horizon: int
+    week_start: str
+    epi_year: int
+    epi_week: int
+    forecast: float
+    low: float
+    high: float
+
+
+class ForecastBlock(TypedDict):
+    """Forecast of the next weeks with the best validated model."""
+
+    model: str | None
+    label: NotRequired[str]
+    weeks: list[ForecastWeek]
+
+
+class ForecastHistoryPoint(TypedDict):
+    """Observed weekly cases."""
+
+    week_start: str
+    cases: int
+
+
+class ForecastResponse(TypedDict):
+    """Weekly case forecast with walk-forward validation of every model."""
+
+    enough_history: bool
+    min_weeks: int
+    history_weeks: int
+    last_week: NotRequired[str]
+    validated_points: NotRequired[int]
+    models: list[ForecastModelScore]
+    forecast: ForecastBlock
+    history: list[ForecastHistoryPoint]
