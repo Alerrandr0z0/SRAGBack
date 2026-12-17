@@ -318,10 +318,11 @@ class TestForecastEndpoint:
 
         import pandas as pd
 
-        from srag.api.routers_analytics import _FORECAST_CACHE
+        from srag.api.routers_analytics import _forecast_jobs
         from tests.integration.conftest import _clear, _inject, make_srag_row
 
-        _FORECAST_CACHE.clear()
+        _forecast_jobs.clear()
+        _forecast_jobs.inline = True
         start = date(2022, 1, 2)
         rows = [
             make_srag_row(i % 15, DT_SIN_PRI=start + timedelta(weeks=week, days=1))
@@ -332,7 +333,9 @@ class TestForecastEndpoint:
             body = client.get("/analytics/forecast").json()
         finally:
             _clear()
-            _FORECAST_CACHE.clear()
+            _forecast_jobs.inline = False
+            _forecast_jobs.clear()
+        assert body["status"] == "ready"
         assert body["enough_history"] is True
         assert [m["model"] for m in body["models"]]
         assert [w["horizon"] for w in body["forecast"]["weeks"]] == [1, 2, 3, 4]
