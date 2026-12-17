@@ -383,6 +383,7 @@ def build_forecast(
     series = weekly_series(df, drop_last=drop_last)
     if len(series) < MIN_SERIES_WEEKS:
         return {
+            "status": "ready",
             "enough_history": False,
             "min_weeks": MIN_SERIES_WEEKS,
             "history_weeks": len(series),
@@ -395,6 +396,7 @@ def build_forecast(
         on_score("validação concluída")
     recent = series.iloc[-52:]
     return {
+        "status": "ready",
         "enough_history": True,
         "min_weeks": MIN_SERIES_WEEKS,
         "history_weeks": len(series),

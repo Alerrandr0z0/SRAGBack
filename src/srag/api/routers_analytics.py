@@ -8,14 +8,14 @@ the app.
 # FastAPI resolve as anotações em runtime: estes imports não podem ir para TYPE_CHECKING.
 # ruff: noqa: TC001
 
-import time
 from typing import Annotated, Any, cast
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
 
 from srag.api.core import apply_surveillance_filters, get_df, sanitize_data
-from srag.api.dependencies import CommonFiltersDep
+from srag.api.dependencies import CommonFilters, CommonFiltersDep
+from srag.api.forecast_jobs import ForecastJobs
 from srag.api.types import (
     AnimalContactResponse,
     AntiviralDelayByAgeResponse,
@@ -80,6 +80,7 @@ from srag.data.analytics import (
     compute_vaccine_manufacturers,
     compute_warning_signs,
 )
+from srag.data.analytics.forecast import MIN_SERIES_WEEKS, weekly_series
 from srag.data.analytics.territorial import normalize_territory_labels
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -115,24 +116,12 @@ def endemic_channel(filters: CommonFiltersDep) -> EndemicChannelResponse:
     return cast("EndemicChannelResponse", sanitize_data(result))
 
 
-_FORECAST_TTL_SECONDS = 1800
-_FORECAST_CACHE: dict[tuple[object, ...], tuple[float, dict[str, Any]]] = {}
+_forecast_jobs = ForecastJobs()
 
 
-@router.get("/forecast")
-def forecast(filters: CommonFiltersDep) -> ForecastResponse:
-    """Previsão de casos das próximas 4 semanas, com validação walk-forward dos modelos.
-
-    A validação treina vários modelos e leva alguns segundos: o resultado fica em cache por
-    30 minutos para cada combinação de filtros. O filtro de ano não recorta a série, porque
-    o modelo precisa de todo o histórico.
-    """
-    df = apply_global_filters(
-        get_df(), filters.bairros, filters.base, filters.gravidade, filters.sintomas
-    )
-    df = apply_surveillance_filters(df, None, filters.agents, filters.classi)
+def _forecast_key(filters: CommonFilters, df: pd.DataFrame) -> tuple[object, ...]:
     last = pd.to_datetime(df["DT_SIN_PRI"], errors="coerce").max() if not df.empty else None
-    key = (
+    return (
         tuple(filters.bairros or ()),
         filters.base,
         filters.gravidade,
@@ -142,15 +131,41 @@ def forecast(filters: CommonFiltersDep) -> ForecastResponse:
         len(df),
         str(last),
     )
-    now = time.monotonic()
-    hit = _FORECAST_CACHE.get(key)
-    if hit and now - hit[0] < _FORECAST_TTL_SECONDS:
-        return cast("ForecastResponse", hit[1])
-    result = cast(
-        "dict[str, Any]", sanitize_data(build_forecast(df, refit_every=8, n_estimators=100))
+
+
+@router.get("/forecast")
+def forecast(filters: CommonFiltersDep) -> ForecastResponse:
+    """Previsão de casos das próximas 4 semanas, com validação walk-forward dos modelos.
+
+    A validação treina vários modelos e leva dezenas de segundos, então roda em segundo plano:
+    enquanto isso a resposta traz ``status = "computing"`` (o front consulta de novo) e depois
+    ``"ready"``, em cache por 30 minutos. O filtro de ano não recorta a série.
+    """
+    df = apply_global_filters(
+        get_df(), filters.bairros, filters.base, filters.gravidade, filters.sintomas
     )
-    _FORECAST_CACHE.clear()  # uma entrada basta: a combinação de filtros muda pouco
-    _FORECAST_CACHE[key] = (now, result)
+    df = apply_surveillance_filters(df, None, filters.agents, filters.classi)
+    history_weeks = len(weekly_series(df))
+    if history_weeks < MIN_SERIES_WEEKS:  # sem histórico não há o que treinar: resposta imediata
+        return cast("ForecastResponse", sanitize_data(build_forecast(df)))
+
+    result = _forecast_jobs.get(
+        _forecast_key(filters, df),
+        lambda: cast(
+            "dict[str, Any]",
+            sanitize_data(build_forecast(df, refit_every=13, n_estimators=100)),
+        ),
+    )
+    if result is None:
+        return {
+            "status": "computing",
+            "enough_history": True,
+            "min_weeks": MIN_SERIES_WEEKS,
+            "history_weeks": history_weeks,
+            "models": [],
+            "forecast": {"model": None, "weeks": []},
+            "history": [],
+        }
     return cast("ForecastResponse", result)
 
 

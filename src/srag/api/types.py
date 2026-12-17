@@ -767,6 +767,7 @@ class ForecastHistoryPoint(TypedDict):
 class ForecastResponse(TypedDict):
     """Weekly case forecast with walk-forward validation of every model."""
 
+    status: str  # "ready" or "computing" (the validation runs in the background)
     enough_history: bool
     min_weeks: int
     history_weeks: int

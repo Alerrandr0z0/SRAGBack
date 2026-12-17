@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -98,3 +100,54 @@ class TestEvaluation:
         b = evaluate_models(altered.iloc[:170], (model,), (2,))[0]
         common = len(a.predictions)
         assert np.allclose(a.predictions, b.predictions[:common])
+
+
+class TestForecastJobs:
+    def test_runs_in_background_and_caches(self) -> None:
+        import threading
+
+        from srag.api.forecast_jobs import ForecastJobs
+
+        jobs = ForecastJobs()
+        release = threading.Event()
+        calls: list[int] = []
+
+        def compute() -> dict[str, int]:
+            release.wait(5)
+            calls.append(1)
+            return {"value": 7}
+
+        key: tuple[object, ...] = ("a",)
+        assert jobs.get(key, compute) is None  # dispara e devolve "calculando"
+        assert jobs.get(key, compute) is None  # ainda rodando: não dispara outra
+        release.set()
+        result = None
+        for _ in range(100):
+            result = jobs.get(key, compute)
+            if result is not None:
+                break
+            threading.Event().wait(0.05)
+        assert result == {"value": 7}
+        assert jobs.get(key, compute) == {"value": 7}  # cache
+        assert len(calls) == 1
+
+    def test_failure_is_raised_and_retried(self) -> None:
+        from srag.api.forecast_jobs import ForecastJobs
+
+        jobs = ForecastJobs()
+        jobs.inline = False
+        attempts: list[int] = []
+
+        def broken() -> dict[str, int]:
+            attempts.append(1)
+            msg = "boom"
+            raise RuntimeError(msg)
+
+        key: tuple[object, ...] = ("b",)
+        assert jobs.get(key, broken) is None
+        with pytest.raises(RuntimeError):
+            for _ in range(100):
+                jobs.get(key, broken)
+                threading.Event().wait(0.05)
+        assert len(attempts) == 1
+        assert jobs.get(key, broken) is None  # a chave foi liberada: tenta de novo
